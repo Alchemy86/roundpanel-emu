@@ -1,0 +1,15 @@
+# Device-speed calibration for the `still-camera` example.
+#
+# ILLUSTRATIVE, NOT MEASURED. It is here so the example runs with
+# --device-speed out of the box and keeping can be compared with not keeping.
+# Fit your own from your firmware's rp-cost: heartbeat with --calibrate and
+# read docs/performance.md first.
+#
+# Board ms a frame = fixed_ms + the sum of cost x count; no shorter than core1_ms.
+
+fixed_ms 3.0
+# Encode 2.7 ms (measured) plus send 17.1 ms (computed), on core 1.
+core1_ms 19.8
+
+cost shaded 0.00060   # a backdrop pixel, three octaves of noise: a guess
+cost copied 0.00004   # a pixel put back from the kept copy: a guess

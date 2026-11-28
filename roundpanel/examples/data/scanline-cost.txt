@@ -1,0 +1,20 @@
+# Device-speed calibration for the `scanline` example.
+#
+# ILLUSTRATIVE, NOT MEASURED -- except where a line says so. It is here so the
+# example runs with --device-speed out of the box and the two renderers can be
+# compared. Fit your own from your firmware's rp-cost: heartbeat with
+#   cargo run --release --example scanline -- --calibrate my-cost.txt board.log --core1-ms 19.8
+# and read docs/performance.md first.
+#
+# Board ms a frame = fixed_ms + the sum of cost x count; no shorter than core1_ms.
+
+fixed_ms 3.0
+# Core 1 encodes through a colour table (2.7 ms, measured on the board) and
+# sends the frame (17.1 ms, computed from the driver's transfers: see the
+# frame-budget example). A frame cannot finish sooner than that.
+core1_ms 19.8
+
+cost px 0.00030       # a shaded pixel: a guess of the right order, not measured
+cost rows 0.0020      # a row's set-up: a guess
+cost div64 0.00074    # a 64-bit divide (a ROM call): 0.74 us, MEASURED on the board
+cost div32 0.00002    # a 32-bit divide (one instruction): a guess

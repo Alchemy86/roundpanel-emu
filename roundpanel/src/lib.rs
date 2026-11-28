@@ -43,6 +43,7 @@
 //! mouse press arrives as a touch event, but nothing simulates the I2C
 //! transactions that would deliver it on the board.
 
+pub mod cost;
 pub mod font;
 pub mod frame;
 pub mod panel;
@@ -162,6 +163,16 @@ pub trait App {
     /// are not redrawing everything. The panel's own RAM behaves the same way;
     /// this is not the harness being lazy.
     fn draw(&mut self, frame: &mut Frame, ctx: &Ctx);
+
+    /// The work counters this frame filled in, for device speed.
+    ///
+    /// The harness reads them straight after [`App::draw`], prices them with
+    /// a [`cost::Calibration`] when `--device-speed` is on, and clears them.
+    /// Leave it as `None` and device speed charges every frame the
+    /// calibration's fixed part only. See [`cost`].
+    fn tally(&mut self) -> Option<&mut cost::Tally> {
+        None
+    }
 }
 
 /// A plain function is an application too, for the cases that have no state.
@@ -212,7 +223,20 @@ pub fn run<A: App>(app: A) -> Result<(), String> {
 /// The same, with the window set up your way.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_with<A: App>(app: A, opts: Options) -> Result<(), String> {
-    window::run(app, opts)
+    window::run(app, opts, None)
+}
+
+/// The same, at the board's speed: `app` draws a frame only as often as the
+/// board would, by `calibration`'s estimate of what each frame's
+/// [`App::tally`] cost. The status strip and a heartbeat on stdout give the
+/// estimated frame rate. See [`cost`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_device_speed<A: App>(
+    app: A,
+    opts: Options,
+    calibration: cost::Calibration,
+) -> Result<(), String> {
+    window::run(app, opts, Some(cost::Pacer::new(calibration)))
 }
 
 /// The command line every example understands, so an application gets one for
@@ -295,22 +319,65 @@ roundpanel-emu -- an ESP32-S3 1.46 inch 412x412 round display, on your desktop
   --at MS        which moment --shot starts at (default 0)
   --frames N     frames to run before --shot captures (default 1)
   --title TEXT   the window title
+
+  --device-speed FILE      pace frames to the board's estimated time, from
+                           the app's work counters and a calibration file
+  --calibrate OUT LOG...   fit a calibration to rp-cost: lines in board logs
+                           (--core1-ms MS sets the other core's share)
 ";
 
 /// Run `app` the way the command line asks: in a window, or once into a PNG.
 ///
 /// This is what an application's `main` should call. It gives you `--shot` on
 /// a machine with no display for nothing.
+///
+/// It also understands `--device-speed FILE` and `--calibrate OUT LOG...`;
+/// see [`cost`]. With `--shot`, `--device-speed` prints the estimate for the
+/// frames it rendered.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_cli<A: App>(mut app: A) -> Result<(), String> {
-    let cli = Cli::from_env()?;
-    match cli.shot {
-        Some(path) => {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--calibrate") {
+        return cost::calibrate_command(&args[1..]);
+    }
+    let device = cost::take_device_speed(&mut args)?;
+    let cli = Cli::parse(args)?;
+    match (cli.shot, device) {
+        (Some(path), None) => {
             shoot(&mut app, cli.at_us, cli.frames, cli.options.format, &path)?;
             println!("wrote {}", path.display());
             Ok(())
         }
-        None => run_with(app, cli.options),
+        (Some(path), Some(cal)) => {
+            let (est, panel) = cost::estimate(
+                &mut app,
+                cli.at_us,
+                cli.frames,
+                60,
+                &cal,
+                cli.options.format,
+            )?;
+            let (w, h) = panel.dots_size();
+            png::write_glass(panel.dots(), w, h, &path).map_err(|e| e.to_string())?;
+            println!("wrote {}", path.display());
+            println!(
+                "rp-device: est {:.1} fps over {} frames | draw {:.2} ms, frame {:.2} ms",
+                est.fps(),
+                est.frames,
+                est.draw_ms,
+                est.frame_ms
+            );
+            let per: Vec<String> = est
+                .names
+                .iter()
+                .zip(&est.counts)
+                .map(|(n, c)| format!("{n} {}", c / est.frames))
+                .collect();
+            println!("rp-device: a frame counted {}", per.join(" "));
+            Ok(())
+        }
+        (None, None) => run_with(app, cli.options),
+        (None, Some(cal)) => run_device_speed(app, cli.options, cal),
     }
 }
 

@@ -64,6 +64,14 @@ code on the desktop and on the board is the whole claim.
   from the driver's transfers, never presented as a board measurement. The
   two-core board code (`board/present.rs`, `lend.rs`, `rows.rs`) and its
   numbers are in `docs/two-cores.md`.
+- Device speed (`roundpanel/src/cost.rs`, `--device-speed`, `--calibrate`) is
+  additive: `App::tally` defaults to `None` and `run_cli` strips its own flags
+  before `Cli::parse`, so `Cli`/`Options` gained no fields. The heartbeat
+  format `rp-cost: frames N ms T | name v ...` is shared with
+  `board/heartbeat.rs`; change both or neither. `scanline` and `still-camera`
+  share `examples/common/floor.rs` / `keptview.rs` (with `narrow.rs`) with
+  their tests, which hold them picture-identical to the slow path. The
+  examples' `data/*-cost.txt` are illustrative except the 0.74 us divide.
 - `Frame::clear` deliberately ignores `clip_to_glass`; every other draw call
   honours it.
 - The logo is generated, never hand-edited: `python3 brand/make.py` with

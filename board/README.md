@@ -18,6 +18,14 @@ adjust; the docs say what each line is guarding against.
 | `present.rs` | core 1 sending each frame while core 0 draws the next: the mailbox, the colour table and the half-band DMA pipeline | [docs/two-cores.md](../docs/two-cores.md) |
 | `lend.rs` | lending core 1 the I2C bus so touch and the IMU are read while core 0 draws | [docs/two-cores.md](../docs/two-cores.md) |
 | `rows.rs` | both cores taking rows of one picture from a shared counter, and when not to | [docs/two-cores.md](../docs/two-cores.md) |
+| `psram.rs` | PSRAM at 80 MHz instead of the 40 MHz default, plus the cache-line and opt-level settings that go with it | [docs/performance.md](../docs/performance.md) |
+| `pie.rs` | 128-bit PIE fills and copies (`ee.vld.128.ip` / `ee.vst.128.ip`) | [docs/performance.md](../docs/performance.md) |
+| `pcprof.rs`, `pc-prof.py` | a sampling profiler: core 1 reads core 0's program counter; the script names the samples | [docs/performance.md](../docs/performance.md) |
+| `heartbeat.rs` | the `rp-cost:` line that device speed's `--calibrate` fits to | [docs/performance.md](../docs/performance.md) |
+
+The performance files (`psram.rs`, `pie.rs`, `pcprof.rs`, `heartbeat.rs`) are
+written fresh for this repo from what was measured on the board. `pie.rs` is
+checked to assemble for `xtensa-esp32s3-none-elf`; the others are not built.
 
 Versions they were written against: `esp-hal 1.2.2` (`unstable`),
 `esp-radio =1.0.0-beta.1` (`wifi`, `unstable`), `esp-rtos 0.4.0`,

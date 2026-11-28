@@ -47,6 +47,8 @@ cargo run --release --example chiptune         # a sound engine the board can af
 cargo run --release --example steps            # a software pedometer on a walk trace
 cargo run --release --example colour-table     # one colour table a frame, timed against per pixel
 cargo run --release --example frame-budget     # where a frame's time goes, one core or two
+cargo run --release --example scanline         # a floor drawn a row at a time, at the board's speed
+cargo run --release --example still-camera     # keep last frame's pixels while the camera holds
 cargo run --release --example test-pattern -- --scale 2 --format 565
 ```
 
@@ -57,7 +59,8 @@ writes the PNG — through the panel, same as the window:
 cargo run --release --example bouncing-dot -- --shot out.png --frames 200
 ```
 
-`--help` lists the rest (`--scale`, `--format`, `--fps`, `--bare`, `--at`).
+`--help` lists the rest (`--scale`, `--format`, `--fps`, `--bare`, `--at`,
+`--device-speed`, `--calibrate`).
 
 ## Write your own
 
@@ -109,9 +112,9 @@ assert_eq!(&panel.dots()[(206 * 412 + 60) * 3..][..3], &[0xff, 0xb3, 0x4e]);
 |---|---|
 | `spd2010/` | the panel. A QSPI driver for the SPD2010 display controller, and a software model of the chip. `no_std`, `forbid(unsafe_code)`, no dependencies — the half that would go on the board |
 | `roundpanel/` | the harness. Framebuffer, window, touch, the two side keys, screenshots, and the headless path |
-| `roundpanel/examples/` | `test-pattern` and `bouncing-dot` — start from either; `chiptune` when your application makes sound, `steps` when it counts steps, `colour-table` and `frame-budget` when it needs to be fast |
-| `board/` | on-device reference code for the IMU, WiFi, flash and the second core — not built here, since it needs the real chip |
-| `docs/` | what the emulator cannot show you: [time and sound](docs/timing-and-audio.md), [using both cores](docs/two-cores.md), [the IMU and steps](docs/imu-and-steps.md), [WiFi](docs/wifi.md), [flash storage](docs/flash-storage.md), [the battery](docs/battery.md) |
+| `roundpanel/examples/` | `test-pattern` and `bouncing-dot` — start from either; `chiptune` when your application makes sound, `steps` when it counts steps, `colour-table`, `frame-budget`, `scanline` and `still-camera` when it needs to be fast |
+| `board/` | on-device reference code for the IMU, WiFi, flash, the second core, PSRAM, PIE fills, a PC-sampling profiler and the cost heartbeat — not built here, since it needs the real chip |
+| `docs/` | what the emulator cannot show you: [time and sound](docs/timing-and-audio.md), [using both cores](docs/two-cores.md), [making it fast](docs/performance.md), [the IMU and steps](docs/imu-and-steps.md), [WiFi](docs/wifi.md), [flash storage](docs/flash-storage.md), [the battery](docs/battery.md) |
 | `brand/` | the logo, and the [Glyphsmith](https://github.com/Alchemy86/Glyphsmith) script that draws it |
 
 ## Why this is an emulator and not a canvas
@@ -216,6 +219,38 @@ same bytes. [docs/two-cores.md](docs/two-cores.md) has the design, the rules
 core 1 must follow, the heartbeat line to measure with, and where sharing rows
 between cores made things slower. The board code is `board/present.rs`,
 `board/lend.rs` and `board/rows.rs`.
+
+## Speed: what the board is slow at, and device speed
+
+[docs/performance.md](docs/performance.md) is the board's performance guide,
+from measurements on a PSRAM-heavy 3D renderer: PSRAM at 80 MHz (+1 to +3
+fps), 64-byte data cache lines, `opt-level = "s"`, 64-bit divides narrowed to
+32 bits (a 64-bit divide is a 0.74 us ROM call here), 128-bit PIE fills (5.3x
+`slice.fill`), why `--flash-mode qio` boot-loops the board, and the rendering
+tricks that paid and the ones that did not. Measure on the board: a 6% host
+win was nothing there.
+
+Device speed brings the board's frame rate to the desktop. Your app counts its
+own work in a `roundpanel::cost::Tally`, a calibration fitted to board logs
+prices the counts, and the window runs the app only as often as the board
+would:
+
+```sh
+cargo run --release --example scanline -- --device-speed roundpanel/examples/data/scanline-cost.txt
+cargo run --release --example scanline -- --calibrate my-cost.txt board.log --core1-ms 19.8
+```
+
+<p align="center">
+  <img src="docs/scanline.png" width="330" alt="The scanline example: a checkerboard floor in perspective under a blue sky, with a panel reading BY ROW, 133K PX, 0 WIDE 783 NARROW" />
+  <img src="docs/still-camera.png" width="330" alt="The still-camera example: a blue and amber noise backdrop with a small dial in the middle, and under it KEPT 19600 PX" />
+</p>
+
+`scanline` draws a perspective floor a row at a time (row constants hoisted,
+divides narrowed, only the round glass visited) and swaps to the per-pixel
+version on BOOT; `still-camera` keeps an expensive backdrop while the camera
+holds. Both are tested picture-identical to the slow way, and
+`roundpanel::cost::estimate` gives a CI test an estimated board fps to hold.
+The examples' calibrations are illustrative; fit your own.
 
 ## Steps, WiFi, flash and battery: what we learned on the board
 

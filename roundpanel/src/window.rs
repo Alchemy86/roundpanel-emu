@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 
+use crate::cost::Pacer;
 use crate::font::{text_width, GLYPH_H, GLYPH_W};
 use crate::frame::Frame;
 use crate::panel::Panel;
@@ -208,7 +209,7 @@ impl Surface<'_> {
     }
 }
 
-pub fn run<A: App>(mut app: A, opts: Options) -> Result<(), String> {
+pub fn run<A: App>(mut app: A, opts: Options, mut pacer: Option<Pacer>) -> Result<(), String> {
     let mut panel = Panel::new(opts.format);
     let (dots_w, dots_h) = panel.dots_size();
     if dots_w != dots_h {
@@ -230,6 +231,9 @@ pub fn run<A: App>(mut app: A, opts: Options) -> Result<(), String> {
         layout.scale, opts.format
     );
     println!("  mouse = touch   1 = PWR   2 = BOOT   S = screenshot   Esc = quit");
+    if pacer.is_some() {
+        println!("  device speed: frames paced to the board's estimated time");
+    }
 
     let mut buf = vec![0u32; layout.width * layout.height];
     let mut frame = Frame::new();
@@ -242,12 +246,12 @@ pub fn run<A: App>(mut app: A, opts: Options) -> Result<(), String> {
     let mut cap_held: Option<SideKey> = None;
     let mut frame_no = 0u64;
     let mut shots = 0usize;
+    let mut present_us = 0u64;
     let epoch = Instant::now();
 
     while win.is_open() && !win.is_key_down(Key::Escape) {
         let now_us = epoch.elapsed().as_micros() as u64;
-        frame_no += 1;
-        events.clear();
+        let drawing = pacer.as_ref().is_none_or(|p| p.due(now_us));
 
         for k in win.get_keys_pressed(KeyRepeat::No) {
             match k {
@@ -321,19 +325,39 @@ pub fn run<A: App>(mut app: A, opts: Options) -> Result<(), String> {
         mouse_was_down = down;
 
         // -- the application ------------------------------------------------
-        let ctx = Ctx {
-            now_us,
-            frame_no,
-            events: &events,
-            touch,
-            keys_down,
-        };
-        app.draw(&mut frame, &ctx);
+        // Under device speed a pass the board would still be busy in draws
+        // nothing; its input waits for the next frame rather than being lost.
+        if drawing {
+            frame_no += 1;
+            let ctx = Ctx {
+                now_us,
+                frame_no,
+                events: &events,
+                touch,
+                keys_down,
+            };
+            app.draw(&mut frame, &ctx);
+            events.clear();
+            let tally = app.tally();
+            if let Some(p) = pacer.as_mut() {
+                match tally {
+                    Some(t) => {
+                        p.frame(now_us, t.names(), t.counts());
+                    }
+                    None => {
+                        p.frame(now_us, &[], &[]);
+                    }
+                }
+            }
+            if let Some(t) = app.tally() {
+                t.clear();
+            }
 
-        // -- the panel ------------------------------------------------------
-        let t0 = Instant::now();
-        panel.present(&frame)?;
-        let present_us = t0.elapsed().as_micros() as u64;
+            // -- the panel --------------------------------------------------
+            let t0 = Instant::now();
+            panel.present(&frame)?;
+            present_us = t0.elapsed().as_micros() as u64;
+        }
 
         // -- the window -----------------------------------------------------
         let mut s = Surface {
@@ -342,7 +366,14 @@ pub fn run<A: App>(mut app: A, opts: Options) -> Result<(), String> {
             h: layout.height,
         };
         draw_window(
-            &mut s, &layout, &panel, &keys_down, &key_lit, now_us, present_us,
+            &mut s,
+            &layout,
+            &panel,
+            &keys_down,
+            &key_lit,
+            now_us,
+            present_us,
+            pacer.as_ref(),
         );
 
         if shots > 0 {
@@ -398,6 +429,7 @@ fn draw_window(
     key_lit: &[u64; 2],
     now_us: u64,
     present_us: u64,
+    pacer: Option<&Pacer>,
 ) {
     s.px.fill(SHELL);
     let (dots_w, dots_h) = panel.dots_size();
@@ -465,12 +497,20 @@ fn draw_window(
         2,
         DIM,
     );
+    let help = match pacer {
+        Some(p) => format!(
+            "DEVICE EST {:.1} FPS  DRAW {:.1} MS",
+            p.last.fps(),
+            p.last.draw_ms
+        ),
+        None => "MOUSE-TOUCH  1-PWR  2-BOOT  S-SHOT  ESC-QUIT".to_string(),
+    };
     s.text(
         x,
         layout.status_y + lh * 2,
-        "MOUSE-TOUCH  1-PWR  2-BOOT  S-SHOT  ESC-QUIT",
+        &help,
         2,
-        DIM,
+        if pacer.is_some() { LABEL } else { DIM },
     );
 }
 
